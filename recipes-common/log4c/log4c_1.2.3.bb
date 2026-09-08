@@ -12,6 +12,7 @@ SRC_URI_append = " \
 	file://04log4c_sizewin.patch \
 	file://03log4c_rollingfileapender.patch \
 	file://memory-leak-fix-log4c.patch \
+	file://05_log4c_sizewin_copytruncate_rollover.patch \
 "
 
 PACKAGECONFIG ??= ""
