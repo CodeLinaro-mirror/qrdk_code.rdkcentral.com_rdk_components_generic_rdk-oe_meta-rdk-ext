@@ -64,7 +64,7 @@ index 30fb419..bf3614d 100644
 +      if (daemon->presenceMq != -1)
 +      {
 +          poll_listen(daemon->presenceMq, POLLIN);
-+          my_syslog(LOG_WARNING, _("Poll listen presence mq"));
++          my_syslog(LOG_INFO, _("Poll listen presence mq"));
 +      }
 +
        if (daemon->dhcp || daemon->relay4)
