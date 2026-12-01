@@ -3,9 +3,13 @@ From: "S, Sherin Jasper" <SherinJasper_SudhakerVincent@comcast.com>
 Date: Sat, 26 Sep 2026 19:16:02 +0530
 Subject: [PATCH] Fix BCI XDNS server failover state
 
+Resolve cached upstreams within the current server group without dereferencing
+cached pointers, and invalidate them whenever the server array is rebuilt.
+Reject negative XDNS array indices and restore the client address family on
+query retries. These safeguards do not establish the cause of heap corruption.
 
 diff --git a/src/dhcp-protocol.h b/src/dhcp-protocol.h
-index adf8d08..da9a284 100644
+index adf8d08be7dce5b9c9054ba79391602099bac97a..da9a284735b36ec8c3064b0e6374ebf3e005cb3b 100644
 --- a/src/dhcp-protocol.h
 +++ b/src/dhcp-protocol.h
 @@ -99,6 +99,7 @@
@@ -17,7 +21,7 @@ index adf8d08..da9a284 100644
  struct dhcp_packet {
    u8 op, htype, hlen, hops;
 diff --git a/src/dnsmasq.h b/src/dnsmasq.h
-index aeb7e17..c822016 100644
+index aeb7e17b9780e372fc7a9e59ce0d72174be86526..c8220169ac09fe89024e1b22d4c2e2065ae63e06 100644
 --- a/src/dnsmasq.h
 +++ b/src/dnsmasq.h
 @@ -1380,7 +1380,12 @@ extern struct daemon {
@@ -33,8 +37,22 @@ index aeb7e17..c822016 100644
    int xdns_server_lists_count;
    int xdns_default_list_no;
    int xdns_forward_list_no;
+diff --git a/src/domain-match.c b/src/domain-match.c
+index d3ab6b376457fab17c180f6a68e707e371a5f41e..49b85aa1769cc79f4e1201d0a58d44ef033b8c0e 100644
+--- a/src/domain-match.c
++++ b/src/domain-match.c
+@@ -27,6 +27,9 @@ void build_server_array(void)
+ {
+   struct server *serv;
+   int count = 0;
++
++  daemon->last_good_serverv4 = NULL;
++  daemon->last_good_serverv6 = NULL;
+   
+   for (serv = daemon->servers; serv; serv = serv->next)
+ #ifdef HAVE_LOOP
 diff --git a/src/edns0.c b/src/edns0.c
-index 98e567b..568ff0c 100644
+index 98e567b8cb210af362688c5a09b72a2de8297846..568ff0c84197246cb10b58a96b8b738cbed71e22 100644
 --- a/src/edns0.c
 +++ b/src/edns0.c
 @@ -388,6 +388,28 @@ static size_t add_cpe_tag(struct dns_header *header, size_t plen, size_t outlen,
@@ -77,7 +95,7 @@ index 98e567b..568ff0c 100644
  
    if (daemon->dns_client_id)
 diff --git a/src/forward.c b/src/forward.c
-index 7f9d765..78279d6 100644
+index 935fb3c1745b5f4aba9a7432e302d7afd56e1d0c..3f6e21f5c19658ea763dd7ca153f4ce28ecca2c8 100644
 --- a/src/forward.c
 +++ b/src/forward.c
 @@ -176,6 +176,7 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
@@ -88,7 +106,7 @@ index 7f9d765..78279d6 100644
    unsigned short rrtype, rrclass;
  
    gotname = extract_request(header, plen, daemon->namebuff, &rrtype, &rrclass);
-@@ -422,15 +423,59 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+@@ -422,15 +423,58 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
        if (option_bool(OPT_ALL_SERVERS))
  	forward->forwardall = 1;
  
@@ -98,8 +116,6 @@ index 7f9d765..78279d6 100644
 +
        if (!option_bool(OPT_ORDER))
  	{
-+	  struct server *good_serverv4 = NULL;
-+	  struct server *good_serverv6 = NULL;
  	  if (master->forwardcount++ > FORWARD_TEST ||
  	      difftime(now, master->forwardtime) > FORWARD_TIME ||
 -	      master->last_server == -1)
@@ -117,20 +133,21 @@ index 7f9d765..78279d6 100644
 +	    }
 +	  else if (master->last_server != -1 && (daemon->last_good_serverv4 || daemon->last_good_serverv6) && difftime(now, master->forwardtime) < FORWARD_TIME)
 +	    {
-+	      if (daemon->ip_type == 4 && daemon->last_good_serverv4)
-+		{
-+		  good_serverv4 = daemon->last_good_serverv4;
-+		  start = good_serverv4->arrayposn;
-+		  forward->forwardall = 0;
-+		}
-+	      else if (daemon->ip_type == 6 && daemon->last_good_serverv6)
-+		{
-+		  good_serverv6 = daemon->last_good_serverv6;
-+		  start = good_serverv6->arrayposn;
-+		  forward->forwardall = 0;
-+		}
++	      struct server *good_server =
++		daemon->ip_type == 4 ? daemon->last_good_serverv4 :
++		daemon->ip_type == 6 ? daemon->last_good_serverv6 : NULL;
++
++	      start = last;
++	      if (good_server)
++		for (start = first; start < last; start++)
++		  if (daemon->serverarray[start] == good_server)
++		    break;
++
++	      if (start < last)
++		forward->forwardall = 0;
 +	      else
 +		{
++		  start = first;
 +		  forward->forwardall = 1;
 +		  daemon->forwardcount_server4 = 0;
 +		  daemon->forwardcount_server6 = 0;
@@ -149,17 +166,30 @@ index 7f9d765..78279d6 100644
  	    }
  	  else
  	    start = master->last_server;
-@@ -518,6 +563,9 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+@@ -511,8 +555,22 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+   if (forward->forwardall)
+     start = first;
  
++  if (daemon->use_xdns_refactor_code &&
++      (!daemon->serverarray || daemon->serverarraysz <= 0 ||
++       start < first || start >= last || start >= daemon->serverarraysz))
++    {
++      daemon->last_good_serverv4 = NULL;
++      daemon->last_good_serverv6 = NULL;
++      start = first;
++      forward->forwardall = 1;
++    }
++
    forwarded = 0;
  
++	query_ip_type = (forward->frec_src.source.sa.sa_family == AF_INET6) ? 6 : 4;
 +	if (daemon->use_xdns_refactor_code)
 +		daemon->ip_type = query_ip_type;
 +
    /* Advertise the size of UDP reply we can accept. */
    plen = add_pseudoheader(header, plen, daemon->edns_pktsz, 0, NULL, 0, 0, 0);
  
-@@ -1467,7 +1515,14 @@ void reply_query(int fd, time_t now)
+@@ -1470,7 +1528,14 @@ void reply_query(int fd, time_t now)
       the same local socket, and would like to know which one has answered. */
    for (c = first; c != last; c++)
      if (sockaddr_isequal(&daemon->serverarray[c]->addr, &serveraddr))
@@ -176,7 +206,7 @@ index 7f9d765..78279d6 100644
    if (c == last)
      return;
 diff --git a/src/network.c b/src/network.c
-index ab20604..ef927ec 100644
+index ab206044abe4e2ced93f2bf9ccc40c0caf6a1c48..024479f30d06eec527f202da1ab484437ac3939b 100644
 --- a/src/network.c
 +++ b/src/network.c
 @@ -2122,6 +2122,8 @@ int reload_servers(char *fname)

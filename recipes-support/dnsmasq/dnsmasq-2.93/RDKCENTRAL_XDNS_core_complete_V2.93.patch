@@ -1,5 +1,5 @@
 diff --git a/src/arp.c b/src/arp.c
-index 0f54893..45d62c6 100644
+index 0f548933cc4889502852756276f4d12d615a78c6..45d62c61835286a183d05fb2151a5d6a60718d14 100644
 --- a/src/arp.c
 +++ b/src/arp.c
 @@ -35,6 +35,11 @@ struct arp_record {
@@ -212,7 +212,7 @@ index 0f54893..45d62c6 100644
  {
    struct arp_record *arp;
 diff --git a/src/dnsmasq.c b/src/dnsmasq.c
-index 93c086e..089f0b2 100644
+index 58e179d4bf511be98b99e4985466dc89bcfb6459..57d3e28feb60d9ace062e213c1e3b82d19be9a56 100644
 --- a/src/dnsmasq.c
 +++ b/src/dnsmasq.c
 @@ -989,7 +989,7 @@ int main (int argc, char **argv)
@@ -270,7 +270,7 @@ index 93c086e..089f0b2 100644
  	  
  	  /* The child can use up to TCP_MAX_QUERIES ids, so skip that many. */
 diff --git a/src/dnsmasq.h b/src/dnsmasq.h
-index 550e190..aeb7e17 100644
+index 550e190b38f3dd9b0198424661b28823dea0c1a6..aeb7e17b9780e372fc7a9e59ce0d72174be86526 100644
 --- a/src/dnsmasq.h
 +++ b/src/dnsmasq.h
 @@ -297,7 +297,8 @@ struct event_desc {
@@ -352,7 +352,7 @@ index 550e190..aeb7e17 100644
  
  /* dump.c */
 diff --git a/src/edns0.c b/src/edns0.c
-index 94881c2..98e567b 100644
+index 94881c2bc7a73be9b9617fbafba6c0b4c1b8efda..98e567b8cb210af362688c5a09b72a2de8297846 100644
 --- a/src/edns0.c
 +++ b/src/edns0.c
 @@ -15,6 +15,7 @@
@@ -653,10 +653,10 @@ index 94881c2..98e567b 100644
  
    return plen;
 diff --git a/src/forward.c b/src/forward.c
-index ee85cb1..2ca785c 100644
+index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7afd56e1d0c 100644
 --- a/src/forward.c
 +++ b/src/forward.c
-@@ -520,11 +520,134 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+@@ -520,11 +520,142 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
       if we fail to send to all nameservers, send back an error
       packet straight away (helps modem users when offline)  */
  
@@ -708,9 +708,9 @@ index ee85cb1..2ca785c 100644
 +             if(daemon->ip_type == 6)
 +             {
 +                  my_syslog(LOG_INFO, _("#### XDNS sending request to ipv6 destination"));
-+                 while(tmpserver->addr.sa.sa_family != AF_INET6 && tmpserver->next != NULL)
++                 while(tmpserver != NULL && tmpserver->addr.sa.sa_family != AF_INET6 && tmpserver->next != NULL)
 +                       tmpserver = tmpserver->next;
-+         if (tmpserver->addr.sa.sa_family != AF_INET6)
++         if (tmpserver == NULL || tmpserver->addr.sa.sa_family != AF_INET6)
 +         {
 +             my_syslog(LOG_WARNING, _("#### XDNS: no IPv6 server for level %d"),
 +                   daemon->xdns_forward_list_no);
@@ -731,8 +731,16 @@ index ee85cb1..2ca785c 100644
 +
 +			  for ( ; tmpserver != NULL && matched_nameserver == NULL; )
 +			  {
++				  if (!daemon->serverarray || daemon->serverarraysz <= 0)
++					  break;
 +				  for ( indx = start ; indx < last ; indx++)
 +				  {
++					  if (indx < 0 || indx >= daemon->serverarraysz)
++					  {
++						  my_syslog(LOG_WARNING, _("#### XDNS: server index %d outside array size %d"),
++							    indx, daemon->serverarraysz);
++						  break;
++					  }
 +					  nameserver = daemon->serverarray[indx];
 +					  if (nameserver == NULL)
 +						  continue;
@@ -793,7 +801,7 @@ index ee85cb1..2ca785c 100644
        if ((fd = allocate_rfd(&forward->rfds, srv)) != -1)
  	{
  	  
-@@ -533,6 +656,116 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+@@ -533,6 +664,116 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
  	  if (option_bool(OPT_CONNTRACK))
  	    set_outgoing_mark(forward, fd);
  #endif
@@ -910,7 +918,7 @@ index ee85cb1..2ca785c 100644
  	  if (retry_send(sendto(fd, (char *)header, plen, 0,
  				&srv->addr.sa,
  				sa_len(&srv->addr))))
-@@ -564,6 +797,19 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+@@ -564,6 +805,19 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
  	      srv->queries++;
  	      forwarded = 1;
  	      forward->sentto = srv;
@@ -930,7 +938,7 @@ index ee85cb1..2ca785c 100644
  	      if (!forward->forwardall) 
  		break;
  	      forward->forwardall++;
-@@ -2187,7 +2433,18 @@ static ssize_t tcp_talk(int first, int last, int start, struct dns_header *heade
+@@ -2187,7 +2441,18 @@ static ssize_t tcp_talk(int first, int last, int start, struct dns_header *heade
  	  if (type != rtype || class != rclass)
  	    continue;
  	}
@@ -950,7 +958,7 @@ index ee85cb1..2ca785c 100644
        serv->flags |= SERV_GOT_TCP;
        
        *servp = serv;
-@@ -2764,6 +3021,15 @@ void tcp_request(int confd, time_t now, struct iovec *bigbuff,
+@@ -2764,6 +3029,15 @@ void tcp_request(int confd, time_t now, struct iovec *bigbuff,
        
        /* use scatter-gather IO so that length doesn't end up in separate packet. */
        out_len = htons(m);
@@ -967,7 +975,7 @@ index ee85cb1..2ca785c 100644
        out_iov[0].iov_base = &out_len;
        out_iov[1].iov_len = m;
 diff --git a/src/network.c b/src/network.c
-index 9015b34..ab20604 100644
+index 9015b346469e74a3b584f0b436a415181251920b..ab206044abe4e2ced93f2bf9ccc40c0caf6a1c48 100644
 --- a/src/network.c
 +++ b/src/network.c
 @@ -16,6 +16,7 @@
@@ -1536,7 +1544,7 @@ index 9015b34..ab20604 100644
    cleanup_servers();
  
 diff --git a/src/option.c b/src/option.c
-index 274732f..9ca7c62 100644
+index 274732f938dc824fcb115b8cbcbef8a8d5949037..9ca7c623722ce71d25d0f3afa33e6b7c87c7822a 100644
 --- a/src/option.c
 +++ b/src/option.c
 @@ -201,6 +201,8 @@ struct myoption {
