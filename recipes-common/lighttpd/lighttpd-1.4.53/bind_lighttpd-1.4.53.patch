@@ -58,7 +58,72 @@ Index: lighttpd-1.4.53/src/network.c
 ===================================================================
 --- lighttpd-1.4.53.orig/src/network.c
 +++ lighttpd-1.4.53/src/network.c
-@@ -281,11 +281,13 @@ static int network_server_init(server *s
+@@ -20,6 +20,9 @@
+ #include <unistd.h>
+ #include <string.h>
+ #include <stdlib.h>
++#ifdef SO_BINDTODEVICE
++#include <net/if.h>
++#endif
+ 
+ void
+ network_accept_tcp_nagle_disable (const int fd)
+@@ -144,6 +147,9 @@ static int network_server_init(server *s
+ 	socklen_t addr_len = sizeof(sock_addr);
+ 	sock_addr addr;
+ 	int family = 0;
+ 	int set_v6only = 0;
++#ifdef SO_BINDTODEVICE
++	char device[IFNAMSIZ] = {0};
++#endif
+ 
+ 	if (buffer_string_is_empty(host_token)) {
+@@ -162,6 +168,18 @@ static int network_server_init(server *s
+ 	}
+ 
+ 	host = host_token->ptr;
++#ifdef SO_BINDTODEVICE
++	/* Keep interface-bound sockets distinct from wildcard sockets. */
++	if (*host != '[' && *host != '/') {
++		const char *colon = strrchr(host, ':');
++		const size_t len = colon ? (size_t)(colon - host) : 0;
++		if (len && len < sizeof(device)) {
++			memcpy(device, host, len);
++			device[len] = '\0';
++			if (!if_nametoindex(device)) device[0] = '\0';
++		}
++	}
++#endif
+ 	if ((s->use_ipv6 && (*host == '\0' || *host == ':')) || (host[0] == '[' && host[1] == ']')) {
+ 			log_error_write(srv, __FILE__, __LINE__, "s", "warning: please use server.use-ipv6 only for hostnames, not without server.bind / empty address; your config will break if the kernel default for IPV6_V6ONLY changes");
+ 	}
+@@ -190,16 +208,23 @@ static int network_server_init(server *s
+ 	}
+       #endif
+ 
+-	network_host_normalize_addr_str(host_token, &addr);
++#ifdef SO_BINDTODEVICE
++	if (!device[0])
++#endif
++		network_host_normalize_addr_str(host_token, &addr);
+ 	host = host_token->ptr;
+ 
+ 	if (srv->srvconf.preflight_check) {
+ 		return 0;
+ 	}
+ 
+ 	/* check if we already know this socket (after potential DNS resolution), and if yes, don't init it */
+ 	for (size_t i = 0; i < srv->srv_sockets.used; ++i) {
+-		if (0 == memcmp(&srv->srv_sockets.ptr[i]->addr, &addr, sizeof(addr))) {
++		if (0 == memcmp(&srv->srv_sockets.ptr[i]->addr, &addr, sizeof(addr))
++#ifdef SO_BINDTODEVICE
++		    && !device[0]
++#endif
++		    ) {
+ 			return 0;
+ 		}
+ 	}
+@@ -281,11 +306,13 @@ static int network_server_init(server *s
  
  #ifdef HAVE_IPV6
  		if (set_v6only && -1 == stdin_fd) {
@@ -72,3 +137,27 @@ Index: lighttpd-1.4.53/src/network.c
  		}
  #endif
  
+@@ -292,6 +319,22 @@ static int network_server_init(server *s
+ 	/* */
+ 	srv->cur_fds = srv_socket->fd;
+ 
++#ifdef SO_BINDTODEVICE
++	if (device[0] && -1 == stdin_fd) {
++		int val = 1;
++		if (-1 == setsockopt(srv_socket->fd, SOL_SOCKET, SO_BINDTODEVICE,
++		                    device, strlen(device) + 1)) {
++			log_error_write(srv, __FILE__, __LINE__, "ss", "setsockopt(SO_BINDTODEVICE) failed:", strerror(errno));
++			return -1;
++		}
++		/* Multiple device-bound wildcard sockets can share the same port. */
++		if (-1 == setsockopt(srv_socket->fd, SOL_SOCKET, SO_REUSEPORT, &val, sizeof(val))) {
++			log_error_write(srv, __FILE__, __LINE__, "ss", "setsockopt(SO_REUSEPORT) failed:", strerror(errno));
++			return -1;
++		}
++	}
++#endif
++
+ 	if (fdevent_set_so_reuseaddr(srv_socket->fd, 1) < 0) {
+ 		log_error_write(srv, __FILE__, __LINE__, "ss", "setsockopt(SO_REUSEADDR) failed:", strerror(errno));
+ 		return -1;
+
