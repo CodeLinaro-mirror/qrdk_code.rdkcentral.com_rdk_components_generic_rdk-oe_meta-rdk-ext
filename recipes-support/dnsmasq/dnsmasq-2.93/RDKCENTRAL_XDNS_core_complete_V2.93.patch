@@ -656,7 +656,7 @@ diff --git a/src/forward.c b/src/forward.c
 index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7afd56e1d0c 100644
 --- a/src/forward.c
 +++ b/src/forward.c
-@@ -520,11 +520,142 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+@@ -520,11 +520,158 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
       if we fail to send to all nameservers, send back an error
       packet straight away (helps modem users when offline)  */
  
@@ -669,6 +669,22 @@ index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7af
 -      
 +      //struct server *srv = daemon->serverarray[start];
 +      struct server *srv = NULL;
++
++      if (!daemon->serverarray ||
++          first < 0 ||
++          last <= first ||
++          last > daemon->serverarraysz ||
++          daemon->serverarraysz > daemon->serverarrayhwm ||
++          start < first ||
++          start >= last)
++        {
++          my_syslog(LOG_WARNING,
++                    _("forward_query: invalid server selection first=%d last=%d start=%d size=%d capacity=%d"),
++                    first, last, start, daemon->serverarraysz,
++                    daemon->serverarrayhwm);
++          break;
++        }
++
 +      if(daemon->use_xdns_refactor_code)
 +      {
 +              struct server_lists *temp_server_lists = daemon->xdns_server_lists;
@@ -772,7 +788,7 @@ index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7af
 +
 +              if (matched_nameserver == NULL)
 +              {
-+                  my_syslog(LOG_WARNING, _("#### XDNS: no matching upstream server for level %d"),
++                  my_syslog(LOG_DEBUG, _("#### XDNS: no matching upstream server for level %d"),
 +                    daemon->xdns_forward_list_no);
 +                  if (++start == last)
 +                      break;
@@ -801,7 +817,7 @@ index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7af
        if ((fd = allocate_rfd(&forward->rfds, srv)) != -1)
  	{
  	  
-@@ -533,6 +664,116 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+@@ -533,6 +680,116 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
  	  if (option_bool(OPT_CONNTRACK))
  	    set_outgoing_mark(forward, fd);
  #endif
@@ -918,7 +934,7 @@ index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7af
  	  if (retry_send(sendto(fd, (char *)header, plen, 0,
  				&srv->addr.sa,
  				sa_len(&srv->addr))))
-@@ -564,6 +805,19 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
+@@ -564,11 +821,24 @@ static void forward_query(int udpfd, union mysockaddr *udpaddr,
  	      srv->queries++;
  	      forwarded = 1;
  	      forward->sentto = srv;
@@ -938,7 +954,13 @@ index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7af
  	      if (!forward->forwardall) 
  		break;
  	      forward->forwardall++;
-@@ -2187,7 +2441,18 @@ static ssize_t tcp_talk(int first, int last, int start, struct dns_header *heade
+ 	    }
+ 	}
+       
+-      if (++start == last)
++      if (++start >= last)
+ 	break;
+@@ -2187,7 +2457,18 @@ static ssize_t tcp_talk(int first, int last, int start, struct dns_header *heade
  	  if (type != rtype || class != rclass)
  	    continue;
  	}
@@ -958,7 +980,7 @@ index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7af
        serv->flags |= SERV_GOT_TCP;
        
        *servp = serv;
-@@ -2764,6 +3029,15 @@ void tcp_request(int confd, time_t now, struct iovec *bigbuff,
+@@ -2764,6 +3045,15 @@ void tcp_request(int confd, time_t now, struct iovec *bigbuff,
        
        /* use scatter-gather IO so that length doesn't end up in separate packet. */
        out_len = htons(m);
@@ -974,6 +996,27 @@ index ee85cb1ea4d6d5b0421613b3dda4fd55b63051b9..935fb3c1745b5f4aba9a7432e302d7af
        out_iov[0].iov_len = sizeof(out_len);
        out_iov[0].iov_base = &out_len;
        out_iov[1].iov_len = m;
+@@ -2867,6 +3157,20 @@ int allocate_rfd(struct randfd_list **fdlp, struct server *serv)
+   struct randfd *rfd = NULL;
+   int fd = 0;
+   int ports_avail = 0;
++  struct server *live;
++
++  for (live = daemon->servers; live; live = live->next)
++    if (live == serv)
++      break;
++
++  if (!live)
++    {
++      my_syslog(LOG_WARNING,
++                _("allocate_rfd: rejected server pointer %p not in upstream list"),
++                (void *)serv);
++      errno = EINVAL;
++      return -1;
++    }
+   
+   /* We can't have more randomsocks for this AF available than ports in  our port range,
+      so check that here, to avoid trying and failing to bind every port
 diff --git a/src/network.c b/src/network.c
 index 9015b346469e74a3b584f0b436a415181251920b..ab206044abe4e2ced93f2bf9ccc40c0caf6a1c48 100644
 --- a/src/network.c

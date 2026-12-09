@@ -170,9 +170,9 @@ index 935fb3c1745b5f4aba9a7432e302d7afd56e1d0c..3f6e21f5c19658ea763dd7ca153f4ce2
    if (forward->forwardall)
      start = first;
  
-+  if (daemon->use_xdns_refactor_code &&
-+      (!daemon->serverarray || daemon->serverarraysz <= 0 ||
-+       start < first || start >= last || start >= daemon->serverarraysz))
++  if (!daemon->serverarray || daemon->serverarraysz <= 0 ||
++      start < first || start >= last ||
++      start >= daemon->serverarraysz)
 +    {
 +      daemon->last_good_serverv4 = NULL;
 +      daemon->last_good_serverv6 = NULL;
@@ -189,7 +189,7 @@ index 935fb3c1745b5f4aba9a7432e302d7afd56e1d0c..3f6e21f5c19658ea763dd7ca153f4ce2
    /* Advertise the size of UDP reply we can accept. */
    plen = add_pseudoheader(header, plen, daemon->edns_pktsz, 0, NULL, 0, 0, 0);
  
-@@ -1470,7 +1528,14 @@ void reply_query(int fd, time_t now)
+@@ -1486,7 +1544,14 @@ void reply_query(int fd, time_t now)
       the same local socket, and would like to know which one has answered. */
    for (c = first; c != last; c++)
      if (sockaddr_isequal(&daemon->serverarray[c]->addr, &serveraddr))
@@ -205,6 +205,29 @@ index 935fb3c1745b5f4aba9a7432e302d7afd56e1d0c..3f6e21f5c19658ea763dd7ca153f4ce2
    
    if (c == last)
      return;
+@@ -3605,6 +3670,22 @@ void server_gone(struct server *server)
+ {
+   struct frec *f;
+   int i;
++
++  if (daemon->last_good_serverv4 == server)
++    {
++      my_syslog(LOG_WARNING,
++                _("BCI: clearing IPv4 last-good cache before removing server %p"),
++                (void *)server);
++      daemon->last_good_serverv4 = NULL;
++    }
++
++  if (daemon->last_good_serverv6 == server)
++    {
++      my_syslog(LOG_WARNING,
++                _("BCI: clearing IPv6 last-good cache before removing server %p"),
++                (void *)server);
++      daemon->last_good_serverv6 = NULL;
++    }
+   
+   for (f = daemon->frec_list; f; f = f->next)
+     if (f->sentto && f->sentto == server)
 diff --git a/src/network.c b/src/network.c
 index ab206044abe4e2ced93f2bf9ccc40c0caf6a1c48..024479f30d06eec527f202da1ab484437ac3939b 100644
 --- a/src/network.c
